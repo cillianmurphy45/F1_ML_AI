@@ -1,7 +1,19 @@
 import pandas as pd
 import numpy as np
+import os
 
-df = pd.read_csv("data/raw/laps_2024.csv")
+# Use multi-season data if available, fall back to 2024-only
+MULTI_SEASON_PATH = "data/raw/laps_2022_2025.csv"
+SINGLE_SEASON_PATH = "data/raw/laps_2024.csv"
+
+if os.path.exists(MULTI_SEASON_PATH):
+    df = pd.read_csv(MULTI_SEASON_PATH)
+    output_suffix = "2022_2025"
+    print(f"Using multi-season data: {len(df)} laps from {MULTI_SEASON_PATH}")
+else:
+    df = pd.read_csv(SINGLE_SEASON_PATH)
+    output_suffix = "2024"
+    print(f"Multi-season file not found, falling back to {SINGLE_SEASON_PATH}")
 
 # Convert LapTime from timedelta string to seconds
 df["LapTime"] = pd.to_timedelta(df["LapTime"]).dt.total_seconds()
@@ -29,19 +41,17 @@ df["RaceProgress"] = df["LapNumber"] / race_lengths
 # Laps remaining in the race
 df["LapsToEndOfRace"] = race_lengths - df["LapNumber"]
 
-# Stint length per (Circuit, Compound) — use the max TyreLife reached per (Round, Driver, Stint)
-# then take the median of those maxes per (Circuit, Compound). This tells us how long
-# a typical stint on this compound at this circuit tends to be.
-stint_maxes = df.groupby(["Round", "Driver", "Stint"])["TyreLife"].max().reset_index()
+# Stint length per (Season, Circuit, Compound) — grouped by Season because tyre
+# compounds and car characteristics change year-to-year. A SOFT stint at Bahrain
+# in 2022 may differ meaningfully from 2024 as cars developed.
+stint_maxes = df.groupby(["Season", "Round", "Driver", "Stint"])["TyreLife"].max().reset_index()
 stint_maxes = stint_maxes.rename(columns={"TyreLife": "StintMaxTyreLife"})
-# Attach circuit + compound info by joining back with the main df
-stint_info = df[["Round", "Circuit", "Driver", "Stint", "Compound"]].drop_duplicates()
-stint_maxes = stint_maxes.merge(stint_info, on=["Round", "Driver", "Stint"])
-# Median stint length per (Circuit, Compound)
-median_stint_length = stint_maxes.groupby(["Circuit", "Compound"])["StintMaxTyreLife"].median().reset_index()
+stint_info = df[["Season", "Round", "Circuit", "Driver", "Stint", "Compound"]].drop_duplicates()
+stint_maxes = stint_maxes.merge(stint_info, on=["Season", "Round", "Driver", "Stint"])
+median_stint_length = stint_maxes.groupby(["Season", "Circuit", "Compound"])["StintMaxTyreLife"].median().reset_index()
 median_stint_length = median_stint_length.rename(columns={"StintMaxTyreLife": "TypicalStintLength"})
 
-df = df.merge(median_stint_length, on=["Circuit", "Compound"], how="left")
+df = df.merge(median_stint_length, on=["Season", "Circuit", "Compound"], how="left")
 
 # StintProgress — fraction of a typical stint completed (can exceed 1 if driver overstints)
 df["StintProgress"] = df["TyreLife"] / df["TypicalStintLength"]
@@ -62,7 +72,9 @@ wet = df[df["Compound"].isin(wet_compounds) | (df["Rainfall"] == 1)].copy()
 
 def remove_outliers(df, label):
     before = len(df)
-    df = df.groupby("Round", group_keys=False).apply(
+    # Group by (Season, Round) so outlier thresholds are computed per individual race,
+    # not mixing 2022 Bahrain lap times with 2024 Bahrain lap times
+    df = df.groupby(["Season", "Round"], group_keys=False).apply(
         lambda g: g[np.abs(g["LapTime"] - g["LapTime"].mean()) < 3 * g["LapTime"].std()]
     )
     print(f"{label} outlier removal: {before - len(df)} laps removed")
@@ -72,11 +84,13 @@ def remove_outliers(df, label):
 dry = remove_outliers(dry, "Dry")
 wet = remove_outliers(wet, "Wet")
 
-dry.to_csv("data/processed/laps_2024_dry.csv", index=False)
-wet.to_csv("data/processed/laps_2024_wet.csv", index=False)
+dry_path = f"data/processed/laps_{output_suffix}_dry.csv"
+wet_path = f"data/processed/laps_{output_suffix}_wet.csv"
+dry.to_csv(dry_path, index=False)
+wet.to_csv(wet_path, index=False)
 
-print(f"\nDry laps saved: {len(dry)}")
-print(f"Wet laps saved: {len(wet)}")
-print(f"\nNew columns: {[c for c in dry.columns if c not in ['Season','Round','Circuit','Driver','Team','LapNumber','LapTime','Stint','Compound','TyreLife','FreshTyre','AirTemp','TrackTemp','Rainfall']]}")
-print("\nSample of new features:")
-print(dry[["LapNumber", "TyreLife", "Compound", "FuelLoad", "RaceProgress", "StintProgress", "StintLapsRemaining", "TypicalStintLength"]].head(5))
+print(f"\nDry laps saved: {len(dry)} → {dry_path}")
+print(f"Wet laps saved: {len(wet)} → {wet_path}")
+if "Season" in dry.columns:
+    print(f"\nLaps per season (dry):")
+    print(dry.groupby("Season").size().to_string())

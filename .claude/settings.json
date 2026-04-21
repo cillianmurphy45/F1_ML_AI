@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python3 src/collect_data.py)",
+      "Bash(python3 src/clean_data.py)"
+    ]
+  }
+}
