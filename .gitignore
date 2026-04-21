@@ -1,0 +1,18 @@
+# FastF1 API cache
+data/raw/cache/
+
+# Raw and processed data files (large CSVs)
+data/raw/*.csv
+data/processed/*.csv
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# OS
+.DS_Store
